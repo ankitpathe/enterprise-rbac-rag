@@ -7,7 +7,16 @@ import fitz
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pydantic import BaseModel
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, FieldCondition, Filter, MatchAny, PointStruct, VectorParams
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    FilterSelector,
+    MatchAny,
+    MatchValue,
+    PointStruct,
+    VectorParams,
+)
 
 from app.auth import get_allowed_access_levels
 from app.config import get_settings
@@ -260,6 +269,36 @@ def list_accessible_documents(role: Role) -> list[DocumentInfo]:
         ],
         key=lambda d: (d.access_level, d.filename),
     )
+
+
+def delete_document_chunks(filename: str, access_level: Role) -> int:
+    settings = get_settings()
+    client = get_qdrant_client()
+    existing = {c.name for c in client.get_collections().collections}
+    if settings.qdrant_collection not in existing:
+        return 0
+
+    doc_filter = Filter(
+        must=[
+            FieldCondition(key="filename", match=MatchValue(value=filename)),
+            FieldCondition(key="access_level", match=MatchValue(value=access_level)),
+        ]
+    )
+    count = client.count(
+        collection_name=settings.qdrant_collection,
+        count_filter=doc_filter,
+        exact=True,
+    ).count
+    if count == 0:
+        return 0
+
+    client.delete(
+        collection_name=settings.qdrant_collection,
+        points_selector=FilterSelector(filter=doc_filter),
+        wait=True,
+    )
+    logger.info("Deleted document chunks | file=%s | level=%s | chunks=%d", filename, access_level, count)
+    return count
 
 
 def query_knowledge_base(query: str, role: Role) -> ChatQueryResponse:

@@ -216,6 +216,55 @@ class RBACPipelineTests(unittest.TestCase):
         self.assertEqual(cors_resp.status_code, 200)
         self.assertEqual(cors_resp.headers.get("access-control-allow-origin"), "http://localhost:5173")
 
+    def test_delete_document_respects_rbac_and_purges_qdrant(self) -> None:
+        pdf_path = Path(self._tmpdir.name) / "delete_test.pdf"
+        pdf_bytes = create_pdf(pdf_path, ["Temporary HR relocation allowance for 2026."])
+
+        up_resp = self.client.post(
+            "/api/documents/upload",
+            headers=self._login("hr"),
+            files={"file": ("temp_hr_delete.pdf", pdf_bytes, "application/pdf")},
+            data={"access_level": "hr"},
+        )
+        self.assertEqual(up_resp.status_code, 201)
+
+        # Employee cannot delete any document
+        emp_del = self.client.delete(
+            "/api/documents",
+            headers=self._login("employee"),
+            params={"filename": "temp_hr_delete.pdf", "access_level": "hr"},
+        )
+        self.assertEqual(emp_del.status_code, 403)
+
+        # HR cannot delete admin-tier documents
+        hr_del_admin = self.client.delete(
+            "/api/documents",
+            headers=self._login("hr"),
+            params={"filename": "board_financial_report_2026.pdf", "access_level": "admin"},
+        )
+        self.assertEqual(hr_del_admin.status_code, 403)
+
+        # HR can permanently delete its own hr-tier upload
+        hr_del_ok = self.client.delete(
+            "/api/documents",
+            headers=self._login("hr"),
+            params={"filename": "temp_hr_delete.pdf", "access_level": "hr"},
+        )
+        self.assertEqual(hr_del_ok.status_code, 200)
+        self.assertGreaterEqual(hr_del_ok.json()["chunks_deleted"], 1)
+
+        # Document no longer appears in listing
+        hr_docs = self.client.get("/api/documents", headers=self._login("hr")).json()
+        self.assertNotIn("temp_hr_delete.pdf", {d["filename"] for d in hr_docs})
+
+        # Deleting again returns 404
+        missing_del = self.client.delete(
+            "/api/documents",
+            headers=self._login("hr"),
+            params={"filename": "temp_hr_delete.pdf", "access_level": "hr"},
+        )
+        self.assertEqual(missing_del.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

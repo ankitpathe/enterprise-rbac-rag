@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
 from app.auth import get_allowed_access_levels, get_current_user, require_roles
-from app.rag_pipeline import index_pdf_bytes, list_accessible_documents
-from app.schemas import DocumentInfo, Role, UploadResponse, UserProfile
+from app.rag_pipeline import delete_document_chunks, index_pdf_bytes, list_accessible_documents
+from app.schemas import DeleteDocumentResponse, DocumentInfo, Role, UploadResponse, UserProfile
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
@@ -55,4 +55,30 @@ async def upload_document(
         access_level=access_level,
         pages_processed=pages_processed,
         chunks_indexed=chunks_indexed,
+    )
+
+
+@router.delete("", response_model=DeleteDocumentResponse)
+def delete_document(
+    filename: str = Query(..., min_length=1),
+    access_level: Role = Query(...),
+    user: UserProfile = Depends(require_roles("hr", "admin")),
+) -> DeleteDocumentResponse:
+    if access_level not in get_allowed_access_levels(user.role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Role '{user.role}' cannot delete '{access_level}' level documents.",
+        )
+
+    chunks_deleted = delete_document_chunks(filename.strip(), access_level)
+    if chunks_deleted == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{filename}' with access level '{access_level}' was not found.",
+        )
+
+    return DeleteDocumentResponse(
+        filename=filename.strip(),
+        access_level=access_level,
+        chunks_deleted=chunks_deleted,
     )

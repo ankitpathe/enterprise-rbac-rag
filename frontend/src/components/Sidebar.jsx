@@ -7,8 +7,12 @@ import {
   Shield,
   Lock,
   Layers,
+  Trash2,
+  AlertTriangle,
+  Loader2,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { deleteDocument } from "../services/api";
 import UploadModal from "./UploadModal";
 
 const ROLE_STYLES = {
@@ -56,10 +60,32 @@ function getInitials(name = "") {
 export default function Sidebar({ documents, docsLoading, onRefreshDocs }) {
   const { user, login, logout, loading: authLoading } = useAuth();
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const canUpload = user?.role === "hr" || user?.role === "admin";
+  const canDeleteDoc = (docLevel) =>
+    user?.role === "admin" || (user?.role === "hr" && docLevel !== "admin");
   const roleStyle = ROLE_STYLES[user?.role] || ROLE_STYLES.employee;
   const totalChunks = documents.reduce((acc, d) => acc + (d.chunk_count || 0), 0);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await deleteDocument(deleteTarget.filename, deleteTarget.access_level);
+      setDeleteTarget(null);
+      onRefreshDocs();
+    } catch (err) {
+      setDeleteError(
+        err.response?.data?.detail || "Failed to permanently delete document."
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
     <aside className="w-full md:w-80 lg:w-[340px] shrink-0 bg-slate-950 text-slate-100 border-b md:border-b-0 md:border-r border-slate-800/80 flex flex-col md:h-screen">
@@ -217,21 +243,37 @@ export default function Sidebar({ documents, docsLoading, onRefreshDocs }) {
           <ul className="space-y-2.5">
             {documents.map((doc) => {
               const docBadge = ROLE_STYLES[doc.access_level] || ROLE_STYLES.employee;
+              const deletable = canDeleteDoc(doc.access_level);
               return (
                 <li
                   key={`${doc.access_level}-${doc.filename}`}
-                  className="p-3 rounded-xl border border-slate-800/90 bg-slate-900/70 hover:border-slate-700 transition-colors"
+                  className="group p-3 rounded-xl border border-slate-800/90 bg-slate-900/70 hover:border-slate-700 transition-colors"
                 >
                   <div className="flex items-start gap-2.5">
                     <div className="p-1.5 rounded-lg bg-slate-800/80 text-indigo-300 shrink-0 mt-0.5">
                       <FileText className="h-3.5 w-3.5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div
-                        className="text-xs font-medium text-slate-100 truncate"
-                        title={doc.filename}
-                      >
-                        {doc.filename}
+                      <div className="flex items-center justify-between gap-2">
+                        <div
+                          className="text-xs font-medium text-slate-100 truncate"
+                          title={doc.filename}
+                        >
+                          {doc.filename}
+                        </div>
+                        {deletable && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError("");
+                              setDeleteTarget(doc);
+                            }}
+                            title={`Permanently delete ${doc.filename}`}
+                            className="p-1 rounded-md text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                       <div className="mt-2 flex items-center justify-between gap-2">
                         <span
@@ -262,6 +304,70 @@ export default function Sidebar({ documents, docsLoading, onRefreshDocs }) {
             onRefreshDocs();
           }}
         />
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl p-6">
+            <div className="flex items-start gap-3">
+              <div className="h-10 w-10 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Permanently Delete Document?
+                </h3>
+                <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                  This will permanently purge{" "}
+                  <span className="font-semibold text-slate-900 break-all">
+                    {deleteTarget.filename}
+                  </span>{" "}
+                  ({deleteTarget.chunk_count} vector{" "}
+                  {deleteTarget.chunk_count === 1 ? "chunk" : "chunks"} in{" "}
+                  <span className="uppercase font-semibold">
+                    {deleteTarget.access_level}
+                  </span>{" "}
+                  tier) from Qdrant. This action cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="mt-4 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-red-700">
+                {deleteError}
+              </div>
+            )}
+
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 disabled:opacity-50 transition-colors"
+              >
+                {deleting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Purging Vectors...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Permanently
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </aside>
   );

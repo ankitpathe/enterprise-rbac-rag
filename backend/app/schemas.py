@@ -34,6 +34,12 @@ class UploadResponse(BaseModel):
     chunks_indexed: int
 
 
+class DeleteDocumentResponse(BaseModel):
+    filename: str
+    access_level: Role
+    chunks_deleted: int
+
+
 class ChatQueryRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=2000)
 

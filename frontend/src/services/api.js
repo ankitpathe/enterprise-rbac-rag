@@ -41,4 +41,11 @@ export async function queryKnowledgeBase(query) {
   return data;
 }
 
+export async function deleteDocument(filename, accessLevel) {
+  const { data } = await api.delete("/api/documents", {
+    params: { filename, access_level: accessLevel },
+  });
+  return data;
+}
+
 export default api;
