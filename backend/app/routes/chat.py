@@ -16,3 +16,8 @@ def chat_query(
         return query_knowledge_base(payload.query.strip(), user.role)
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Upstream LLM/embedding request failed: {exc}",
+        )

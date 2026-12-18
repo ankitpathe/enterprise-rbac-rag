@@ -17,14 +17,16 @@ from seed_data import DOCUMENTS, create_pdf  # noqa: E402
 
 
 def _semantic_vector(text: str) -> list[float]:
-    """Deterministic 4D topic vector for offline Qdrant RBAC verification."""
+    """Deterministic 6D topic vector for offline Qdrant RBAC verification."""
     t = text.lower()
     v_emp = 1.0 if any(k in t for k in ("wfh", "work-from-home", "leave", "office", "it support", "handbook")) else 0.0
-    v_hr = 1.0 if any(k in t for k in ("salary", "band", "appraisal", "bonus", "hiring", "compensation")) else 0.0
+    v_hr = 1.0 if any(k in t for k in ("salary", "band", "appraisal", "hiring", "compensation")) else 0.0
     v_adm = 1.0 if any(k in t for k in ("revenue", "q4", "series b", "margin", "financial", "globalbank")) else 0.0
+    v_comp = 1.0 if any(k in t for k in ("bonus", "allowance", "retention", "pool", "relocation", "learning", "internet", "ergonomic")) else 0.0
+    v_cafe = 1.0 if any(k in t for k in ("cafeteria", "menu", "friday")) else 0.0
     v_other = 0.05
-    norm = (v_emp**2 + v_hr**2 + v_adm**2 + v_other**2) ** 0.5
-    return [v_emp / norm, v_hr / norm, v_adm / norm, v_other / norm]
+    norm = (v_emp**2 + v_hr**2 + v_adm**2 + v_comp**2 + v_cafe**2 + v_other**2) ** 0.5
+    return [v_emp / norm, v_hr / norm, v_adm / norm, v_comp / norm, v_cafe / norm, v_other / norm]
 
 
 class RBACPipelineTests(unittest.TestCase):
@@ -42,8 +44,10 @@ class RBACPipelineTests(unittest.TestCase):
 
         def fake_generate_answer(query: str, context_blocks: list[dict]) -> rag_pipeline.GroundedLLMOutput:
             cls._llm_calls += 1
-            used = [b["chunk_id"] for b in context_blocks[:1]]
-            sources = ", ".join(f"{b['filename']}#p{b['page']}" for b in context_blocks[:1])
+            if "cafeteria" in query.lower():
+                return rag_pipeline.GroundedLLMOutput(has_answer=False, answer="", used_chunk_ids=[])
+            used = [b["chunk_id"] for b in context_blocks]
+            sources = ", ".join(f"{b['filename']}#p{b['page']}" for b in context_blocks)
             return rag_pipeline.GroundedLLMOutput(
                 has_answer=True,
                 answer=f"Grounded answer for '{query}' from [{sources}].",
@@ -143,6 +147,35 @@ class RBACPipelineTests(unittest.TestCase):
             body = res.json()
             self.assertFalse(body["access_denied"])
             self.assertEqual(body["citations"][0]["filename"], expected_file)
+
+    def test_bonus_allowance_per_role_and_cafeteria_guardrail(self) -> None:
+        bonus_q = "List every bonus and allowance mentioned in NexaTech documents for 2026, with exact amounts or percentages."
+
+        emp_body = self.client.post("/api/chat/query", json={"query": bonus_q}, headers=self._login("employee")).json()
+        self.assertFalse(emp_body["access_denied"])
+        self.assertTrue(all(c["filename"] == "employee_handbook.pdf" for c in emp_body["citations"]))
+
+        hr_body = self.client.post("/api/chat/query", json={"query": bonus_q}, headers=self._login("hr")).json()
+        self.assertFalse(hr_body["access_denied"])
+        hr_files = {c["filename"] for c in hr_body["citations"]}
+        self.assertIn("hr_compensation_policy.pdf", hr_files)
+        self.assertNotIn("board_financial_report_2026.pdf", hr_files)
+
+        adm_body = self.client.post("/api/chat/query", json={"query": bonus_q}, headers=self._login("admin")).json()
+        self.assertFalse(adm_body["access_denied"])
+        adm_files = {c["filename"] for c in adm_body["citations"]}
+        self.assertEqual(
+            adm_files,
+            {"employee_handbook.pdf", "hr_compensation_policy.pdf", "board_financial_report_2026.pdf"},
+        )
+
+        cafe_body = self.client.post(
+            "/api/chat/query",
+            json={"query": "What is the office cafeteria menu on Friday?"},
+            headers=self._login("admin"),
+        ).json()
+        self.assertTrue(cafe_body["access_denied"])
+        self.assertEqual(cafe_body["citations"], [])
 
     def test_upload_permissions_and_cors(self) -> None:
         pdf_path = Path(self._tmpdir.name) / "upload_test.pdf"
