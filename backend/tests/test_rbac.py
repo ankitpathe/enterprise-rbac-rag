@@ -40,10 +40,15 @@ class RBACPipelineTests(unittest.TestCase):
         def fake_embed_query(text: str) -> list[float]:
             return _semantic_vector(text)
 
-        def fake_generate_answer(query: str, context_blocks: list[dict]) -> str:
+        def fake_generate_answer(query: str, context_blocks: list[dict]) -> rag_pipeline.GroundedLLMOutput:
             cls._llm_calls += 1
-            sources = ", ".join(f"{b['filename']}#p{b['page']}" for b in context_blocks)
-            return f"Grounded answer for '{query}' from [{sources}]."
+            used = [b["chunk_id"] for b in context_blocks[:1]]
+            sources = ", ".join(f"{b['filename']}#p{b['page']}" for b in context_blocks[:1])
+            return rag_pipeline.GroundedLLMOutput(
+                has_answer=True,
+                answer=f"Grounded answer for '{query}' from [{sources}].",
+                used_chunk_ids=used,
+            )
 
         cls._patches = [
             patch.object(rag_pipeline, "get_qdrant_client", return_value=cls._qdrant),

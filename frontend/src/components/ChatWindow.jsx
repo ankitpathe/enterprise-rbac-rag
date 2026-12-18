@@ -1,11 +1,12 @@
 import { useState } from "react";
+import ReactMarkdown from "react-markdown";
 import { Send, ShieldAlert, Sparkles, Loader2 } from "lucide-react";
 import { queryKnowledgeBase } from "../services/api";
 import CitationCard from "./CitationCard";
 
 const SUGGESTED_QUESTIONS = [
   { label: "WFH policy (Employee)", query: "What is the WFH policy?" },
-  { label: "Annual leave (Employee)", query: "How many paid annual leaves do employees get?" },
+  { label: "Bonus & allowances (2026)", query: "List every bonus and allowance mentioned in NexaTech documents for 2026, with exact amounts or percentages." },
   { label: "Salary bands (HR)", query: "What are the engineering salary bands?" },
   { label: "Q4 revenue (Admin)", query: "What was Q4 2026 revenue and profit margin?" },
 ];
@@ -113,7 +114,7 @@ export default function ChatWindow({ user }) {
               );
             }
 
-            if (msg.accessDenied) {
+            if (msg.accessDenied || !msg.citations?.length) {
               return (
                 <div key={msg.id} className="flex justify-start">
                   <div className="max-w-2xl rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 text-sm text-amber-900 flex items-start gap-3">
@@ -132,16 +133,14 @@ export default function ChatWindow({ user }) {
             return (
               <div key={msg.id} className="flex justify-start">
                 <div className="max-w-2xl w-full space-y-2.5">
-                  <div className="rounded-2xl rounded-tl-sm bg-white border border-slate-200 px-4 py-3.5 text-sm text-slate-800 leading-relaxed whitespace-pre-wrap shadow-2xs">
-                    {msg.text}
+                  <div className="rounded-2xl rounded-tl-sm bg-white border border-slate-200 px-4 py-3.5 text-sm text-slate-800 leading-relaxed shadow-2xs [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2 [&_li]:my-0.5 [&_p]:my-1.5 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_strong]:font-semibold">
+                    <ReactMarkdown>{msg.text}</ReactMarkdown>
                   </div>
-                  {msg.citations?.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {msg.citations.map((cit, idx) => (
-                        <CitationCard key={`${msg.id}-${idx}`} citation={cit} />
-                      ))}
-                    </div>
-                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {msg.citations.map((cit, idx) => (
+                      <CitationCard key={`${msg.id}-${idx}`} citation={cit} />
+                    ))}
+                  </div>
                 </div>
               </div>
             );
