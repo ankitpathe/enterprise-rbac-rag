@@ -59,6 +59,10 @@ export default function App() {
     return <Login />;
   }
 
+  const docsKey = documents
+    .map((d) => `${d.access_level}:${d.filename}:${d.chunk_count}`)
+    .join("|");
+
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-slate-50">
       <Sidebar
@@ -66,7 +70,7 @@ export default function App() {
         docsLoading={docsLoading}
         onRefreshDocs={loadDocuments}
       />
-      <ChatWindow user={user} />
+      <ChatWindow user={user} docsKey={docsKey} />
     </div>
   );
 }

@@ -10,11 +10,10 @@ import {
   Copy,
   Check,
   Trash2,
-  Lock,
-  CheckCircle2,
+  FileText,
   Bot,
 } from "lucide-react";
-import { queryKnowledgeBase } from "../services/api";
+import { fetchChatSuggestions, queryKnowledgeBase } from "../services/api";
 import CitationCard from "./CitationCard";
 
 const ROLE_FILTERS = {
@@ -36,36 +35,16 @@ const INITIAL_MESSAGES_BY_ROLE = {
   admin: [],
 };
 
-const SUGGESTED_QUESTIONS = [
-  {
-    label: "WFH Policy",
-    tier: "employee",
-    allowedRoles: ["employee", "hr", "admin"],
-    query: "What is the WFH policy?",
-  },
-  {
-    label: "2026 Bonuses & Allowances",
-    tier: "cross-tier",
-    allowedRoles: ["employee", "hr", "admin"],
-    query:
-      "List every bonus and allowance mentioned in NexaTech documents for 2026, with exact amounts or percentages.",
-  },
-  {
-    label: "Engineering Salary Bands",
-    tier: "hr",
-    allowedRoles: ["hr", "admin"],
-    query: "What are the engineering salary bands?",
-  },
-  {
-    label: "Q4 2026 Revenue & Margin",
-    tier: "admin",
-    allowedRoles: ["admin"],
-    query: "What was Q4 2026 revenue and profit margin?",
-  },
-];
+const TIER_BADGE_STYLES = {
+  employee: "bg-sky-50 border-sky-200 text-sky-700",
+  hr: "bg-amber-50 border-amber-200 text-amber-700",
+  admin: "bg-emerald-50 border-emerald-200 text-emerald-700",
+};
 
-export default function ChatWindow({ user }) {
+export default function ChatWindow({ user, docsKey = "" }) {
   const [messagesByRole, setMessagesByRole] = useState(INITIAL_MESSAGES_BY_ROLE);
+  const [suggestionsByRole, setSuggestionsByRole] = useState(INITIAL_MESSAGES_BY_ROLE);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
@@ -74,6 +53,7 @@ export default function ChatWindow({ user }) {
 
   const activeRole = user?.role || "employee";
   const messages = messagesByRole[activeRole] || [];
+  const suggestions = suggestionsByRole[activeRole] || [];
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -90,8 +70,49 @@ export default function ChatWindow({ user }) {
   useEffect(() => {
     if (!user) {
       setMessagesByRole(INITIAL_MESSAGES_BY_ROLE);
+      setSuggestionsByRole(INITIAL_MESSAGES_BY_ROLE);
     }
   }, [user]);
+
+  useEffect(() => {
+    if (!user?.role) return;
+    const roleForRequest = user.role;
+    const controller = new AbortController();
+    setSuggestionsLoading(true);
+
+    fetchChatSuggestions(controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setSuggestionsByRole((prev) => ({
+            ...prev,
+            [roleForRequest]: res?.questions || [],
+          }));
+        }
+      })
+      .catch((err) => {
+        if (
+          axios.isCancel(err) ||
+          err.name === "CanceledError" ||
+          err.code === "ERR_CANCELED" ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
+        setSuggestionsByRole((prev) => ({
+          ...prev,
+          [roleForRequest]: [],
+        }));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setSuggestionsLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [user?.role, docsKey]);
 
   useEffect(() => {
     return () => {
@@ -247,50 +268,64 @@ export default function ChatWindow({ user }) {
                   Interactive RBAC Verification
                 </div>
                 <h3 className="text-lg sm:text-xl font-bold text-slate-900">
-                  Test Zero-Trust Document Retrieval
+                  Zero-Trust Document Retrieval
                 </h3>
                 <p className="text-sm text-slate-600 mt-1.5 leading-relaxed max-w-2xl">
-                  Choose a benchmark prompt below or ask your own question.
-                  Prompts marked{" "}
-                  <span className="font-medium text-amber-700">Restricted</span>{" "}
-                  demonstrate how Qdrant blocks unauthorized vector chunks
-                  before the LLM runs.
+                  Select a suggested question generated from your{" "}
+                  <span className="font-semibold text-slate-800 uppercase">
+                    {activeRole}
+                  </span>{" "}
+                  knowledge base or ask your own question below.
                 </p>
 
-                <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {SUGGESTED_QUESTIONS.map((item) => {
-                    const isAllowed = item.allowedRoles.includes(user?.role);
-                    return (
-                      <button
-                        key={item.query}
-                        type="button"
-                        disabled={loading}
-                        onClick={() => sendQuery(item.query)}
-                        className="group text-left rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-indigo-300 hover:shadow-sm p-4 transition-all disabled:opacity-50"
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <span className="text-xs font-bold text-slate-900 group-hover:text-indigo-700 transition-colors">
-                            {item.label}
-                          </span>
-                          {isAllowed ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-3 w-3" />
-                              Allowed
+                {suggestionsLoading && suggestions.length === 0 ? (
+                  <div className="mt-6 flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+                    <span>
+                      Generating role-scoped suggestions from indexed PDFs...
+                    </span>
+                  </div>
+                ) : suggestions.length === 0 ? (
+                  <div className="mt-6 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
+                    No indexed documents are currently accessible for{" "}
+                    <span className="font-mono font-semibold text-slate-700">
+                      {activeRole}
+                    </span>
+                    . Upload a PDF or ask a custom question below.
+                  </div>
+                ) : (
+                  <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {suggestions.map((item) => {
+                      const tierStyle =
+                        TIER_BADGE_STYLES[item.access_level] ||
+                        TIER_BADGE_STYLES.employee;
+                      return (
+                        <button
+                          key={`${item.chunk_id}-${item.question}`}
+                          type="button"
+                          disabled={loading}
+                          onClick={() => sendQuery(item.question)}
+                          className="group text-left rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-indigo-300 hover:shadow-sm p-4 transition-all disabled:opacity-50"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 truncate">
+                              <FileText className="h-3 w-3 shrink-0 text-indigo-500" />
+                              <span className="truncate">{item.filename}</span>
                             </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-700">
-                              <Lock className="h-3 w-3" />
-                              Restricted
+                            <span
+                              className={`shrink-0 inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold uppercase ${tierStyle}`}
+                            >
+                              {item.access_level}
                             </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                          {item.query}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
+                          </div>
+                          <p className="text-xs font-semibold text-slate-900 group-hover:text-indigo-700 leading-relaxed transition-colors">
+                            {item.question}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -414,19 +449,19 @@ export default function ChatWindow({ user }) {
       </div>
 
       {/* Quick Prompt Strip (when chat is active) */}
-      {messages.length > 0 && (
+      {messages.length > 0 && suggestions.length > 0 && (
         <div className="px-4 sm:px-8 pb-2 shrink-0">
           <div className="max-w-4xl mx-auto flex items-center gap-1.5 overflow-x-auto pb-1">
-            {SUGGESTED_QUESTIONS.map((item) => (
+            {suggestions.map((item) => (
               <button
-                key={item.query}
+                key={`${item.chunk_id}-${item.question}`}
                 type="button"
                 disabled={loading}
-                onClick={() => sendQuery(item.query)}
+                onClick={() => sendQuery(item.question)}
                 className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-indigo-300 hover:text-indigo-700 transition-colors disabled:opacity-50"
               >
                 <Sparkles className="h-3 w-3 text-indigo-400" />
-                {item.label}
+                {item.question}
               </button>
             ))}
           </div>

@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import re
 import uuid
@@ -20,7 +21,14 @@ from qdrant_client.models import (
 
 from app.auth import get_allowed_access_levels
 from app.config import get_settings
-from app.schemas import ChatQueryResponse, Citation, DocumentInfo, Role
+from app.schemas import (
+    ChatQueryResponse,
+    ChatSuggestionsResponse,
+    Citation,
+    DocumentInfo,
+    Role,
+    SuggestedQuestion,
+)
 
 logger = logging.getLogger("nexatech.rag")
 if not logger.handlers:
@@ -38,13 +46,23 @@ _STOPWORDS = {
 SYSTEM_PROMPT = (
     "You are NexaTech Solutions' internal enterprise knowledge assistant. "
     "Answer the user's question strictly and exclusively using the provided numbered context chunks. "
-    "Do not use prior knowledge, speculate, or extrapolate beyond what is explicitly stated.\n\n"
+    "Do not use prior knowledge, speculate, guess, infer, or extrapolate beyond what is explicitly stated.\n\n"
     "Output rules:\n"
     "1. Return valid JSON with keys: has_answer (bool), answer (string), used_chunk_ids (list of strings).\n"
     "2. In used_chunk_ids, include ONLY the chunk IDs (e.g. ['C1', 'C3']) that directly support facts in your answer.\n"
     "3. NEVER include a source footer such as '*(Source: ...)*' in the answer text; the UI renders citations separately.\n"
-    "4. If the provided chunks do NOT contain enough information to answer the question, set has_answer to false, "
-    "answer to '', and used_chunk_ids to []."
+    "4. If the provided chunks do NOT explicitly contain the requested fact, metric, project, or entity — or if you would need to guess — "
+    "you MUST set has_answer to false, answer to '', and used_chunk_ids to []. Never reply with 'not mentioned' while setting has_answer to true."
+)
+
+SUGGESTIONS_SYSTEM_PROMPT = (
+    "You are generating up to 4 short, natural, user-friendly suggested questions for an enterprise knowledge search UI.\n"
+    "Rules:\n"
+    "1. Every question MUST be directly and completely answerable from a single provided chunk.\n"
+    "2. Output strict JSON matching the schema: {\"suggestions\": [{\"question\": \"...\", \"chunk_id\": \"exact_id\"}]}.\n"
+    "3. Each chunk_id MUST exactly match one of the provided chunk IDs (e.g., S1, S2).\n"
+    "4. Spread questions across distinct documents/topics when multiple documents are provided.\n"
+    "5. Keep each question concise (under 14 words) and never mention chunk IDs or filenames in the question text."
 )
 
 
@@ -52,6 +70,18 @@ class GroundedLLMOutput(BaseModel):
     has_answer: bool
     answer: str
     used_chunk_ids: list[str]
+
+
+class SuggestionItem(BaseModel):
+    question: str
+    chunk_id: str
+
+
+class SuggestionsLLMOutput(BaseModel):
+    suggestions: list[SuggestionItem]
+
+
+_SUGGESTIONS_CACHE: dict[tuple[Role, str], ChatSuggestionsResponse] = {}
 
 
 @lru_cache
@@ -100,15 +130,9 @@ def embed_query(text: str) -> list[float]:
     return embed_texts([text])[0]
 
 
-def generate_answer(query: str, context_blocks: list[dict]) -> GroundedLLMOutput:
+def _call_structured_llm(system_prompt: str, user_prompt: str, schema_cls: type[BaseModel]):
     settings = get_settings()
     provider = _get_provider()
-
-    formatted_context = "\n\n".join(
-        f"[{b['chunk_id']} | File: {b['filename']} | Page {b['page']}]\n{b['text']}"
-        for b in context_blocks
-    )
-    user_prompt = f"Context:\n{formatted_context}\n\nQuestion: {query}"
 
     if provider == "openai":
         if not settings.openai_api_key:
@@ -121,11 +145,11 @@ def generate_answer(query: str, context_blocks: list[dict]) -> GroundedLLMOutput
             temperature=0.0,
             response_format={"type": "json_object"},
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         )
-        return GroundedLLMOutput.model_validate_json(resp.choices[0].message.content or "{}")
+        return schema_cls.model_validate_json(resp.choices[0].message.content or "{}")
 
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured in .env")
@@ -137,13 +161,34 @@ def generate_answer(query: str, context_blocks: list[dict]) -> GroundedLLMOutput
         model=settings.gemini_chat_model,
         contents=user_prompt,
         config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
+            system_instruction=system_prompt,
             temperature=0.0,
             response_mime_type="application/json",
-            response_schema=GroundedLLMOutput,
+            response_schema=schema_cls,
         ),
     )
-    return GroundedLLMOutput.model_validate_json(resp.text or "{}")
+    return schema_cls.model_validate_json(resp.text or "{}")
+
+
+def generate_answer(query: str, context_blocks: list[dict]) -> GroundedLLMOutput:
+    formatted_context = "\n\n".join(
+        f"[{b['chunk_id']} | File: {b['filename']} | Page {b['page']}]\n{b['text']}"
+        for b in context_blocks
+    )
+    user_prompt = f"Context:\n{formatted_context}\n\nQuestion: {query}"
+    return _call_structured_llm(SYSTEM_PROMPT, user_prompt, GroundedLLMOutput)
+
+
+def generate_suggestions(sample_blocks: list[dict]) -> SuggestionsLLMOutput:
+    formatted_context = "\n\n".join(
+        f"[{b['chunk_id']} | File: {b['filename']} | Level: {b['access_level']} | Page {b['page']}]\n{b['text']}"
+        for b in sample_blocks
+    )
+    user_prompt = (
+        f"Chunks:\n{formatted_context}\n\n"
+        "Generate up to 4 distinct, user-friendly questions grounded in these chunks."
+    )
+    return _call_structured_llm(SUGGESTIONS_SYSTEM_PROMPT, user_prompt, SuggestionsLLMOutput)
 
 
 def ensure_collection(vector_size: int) -> None:
@@ -387,3 +432,126 @@ def query_knowledge_base(query: str, role: Role) -> ChatQueryResponse:
         citations=citations,
         access_denied=False,
     )
+
+
+def _sample_representative_chunks(chunks: list[dict], max_chunks: int = 8) -> list[dict]:
+    """Select chunks spread round-robin across distinct (access_level, filename) and pages."""
+    grouped: dict[tuple[str, str], list[dict]] = {}
+    for chunk in sorted(chunks, key=lambda c: (c["access_level"], c["filename"], c["page"], c["text"][:40])):
+        key = (chunk["access_level"], chunk["filename"])
+        grouped.setdefault(key, []).append(chunk)
+
+    selected: list[dict] = []
+    seen_pages_per_file: dict[tuple[str, str], set[int]] = {}
+    group_keys = list(grouped.keys())
+
+    # Pass 1: pick one chunk per distinct page across files round-robin
+    while len(selected) < max_chunks and any(grouped.values()):
+        progressed = False
+        for key in group_keys:
+            bucket = grouped[key]
+            if not bucket or len(selected) >= max_chunks:
+                continue
+            seen_pages = seen_pages_per_file.setdefault(key, set())
+            picked_idx = next((i for i, c in enumerate(bucket) if c["page"] not in seen_pages), 0)
+            chosen = bucket.pop(picked_idx)
+            seen_pages.add(chosen["page"])
+            selected.append(chosen)
+            progressed = True
+        if not progressed:
+            break
+
+    for idx, item in enumerate(selected, start=1):
+        item["chunk_id"] = f"S{idx}"
+    return selected
+
+
+def get_role_suggestions(role: Role) -> ChatSuggestionsResponse:
+    settings = get_settings()
+    client = get_qdrant_client()
+    existing = {c.name for c in client.get_collections().collections}
+    if settings.qdrant_collection not in existing:
+        return ChatSuggestionsResponse(questions=[], index_version="empty")
+
+    # Step A: Strict RBAC pre-filter via MatchAny on access_level
+    role_filter = _build_role_filter(role)
+    accessible_chunks: list[dict] = []
+    fingerprint_parts: list[str] = []
+    offset = None
+
+    while True:
+        records, next_offset = client.scroll(
+            collection_name=settings.qdrant_collection,
+            scroll_filter=role_filter,
+            limit=256,
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
+        )
+        for rec in records:
+            payload = rec.payload or {}
+            text = (payload.get("text") or "").strip()
+            filename = payload.get("filename")
+            access_level = payload.get("access_level")
+            page = int(payload.get("page", 1))
+            if not text or not filename or not access_level:
+                continue
+            accessible_chunks.append(
+                {
+                    "id": str(rec.id),
+                    "filename": filename,
+                    "access_level": access_level,
+                    "page": page,
+                    "text": text,
+                }
+            )
+            fingerprint_parts.append(f"{rec.id}:{access_level}:{filename}:{page}")
+
+        if next_offset is None:
+            break
+        offset = next_offset
+
+    # Step B: Empty Guard — never call LLM if zero accessible chunks exist
+    if not accessible_chunks:
+        return ChatSuggestionsResponse(questions=[], index_version="empty")
+
+    fingerprint_parts.sort()
+    index_version = hashlib.sha256("|".join(fingerprint_parts).encode("utf-8")).hexdigest()[:12]
+
+    cached = _SUGGESTIONS_CACHE.get((role, index_version))
+    if cached is not None:
+        return cached
+
+    # Step C: Representative sampling across distinct filenames and pages
+    sample_blocks = _sample_representative_chunks(accessible_chunks, max_chunks=8)
+    chunk_by_id = {b["chunk_id"]: b for b in sample_blocks}
+
+    # Step D: Verified structured generation
+    llm_out = generate_suggestions(sample_blocks)
+    verified: list[SuggestedQuestion] = []
+    seen_questions: set[str] = set()
+
+    for item in llm_out.suggestions:
+        chunk = chunk_by_id.get(item.chunk_id)
+        q_text = item.question.strip()
+        if not chunk or not q_text:
+            continue
+        q_key = q_text.lower()
+        if q_key in seen_questions:
+            continue
+        seen_questions.add(q_key)
+        verified.append(
+            SuggestedQuestion(
+                question=q_text,
+                chunk_id=item.chunk_id,
+                filename=chunk["filename"],
+                access_level=chunk["access_level"],
+            )
+        )
+        if len(verified) >= 4:
+            break
+
+    response = ChatSuggestionsResponse(questions=verified, index_version=index_version)
+    if verified:
+        _SUGGESTIONS_CACHE[(role, index_version)] = response
+    return response

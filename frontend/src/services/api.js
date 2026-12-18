@@ -41,6 +41,11 @@ export async function queryKnowledgeBase(query, signal) {
   return data;
 }
 
+export async function fetchChatSuggestions(signal) {
+  const { data } = await api.get("/api/chat/suggestions", { signal });
+  return data;
+}
+
 export async function deleteDocument(filename, accessLevel) {
   const { data } = await api.delete("/api/documents", {
     params: { filename, access_level: accessLevel },

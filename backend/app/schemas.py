@@ -55,3 +55,15 @@ class ChatQueryResponse(BaseModel):
     answer: str
     citations: list[Citation]
     access_denied: bool
+
+
+class SuggestedQuestion(BaseModel):
+    question: str
+    chunk_id: str
+    filename: str
+    access_level: Role
+
+
+class ChatSuggestionsResponse(BaseModel):
+    questions: list[SuggestedQuestion]
+    index_version: str
