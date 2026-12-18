@@ -1,0 +1,27 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Python / FastAPI Backend
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local Vector DB & Generated Seed Data
+backend/qdrant_data/
+backend/dummy_docs/
+
+# Node / React (Vite) Frontend
+node_modules/
+dist/
+*.log
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
