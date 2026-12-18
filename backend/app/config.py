@@ -12,8 +12,8 @@ class Settings(BaseSettings):
     openai_chat_model: str = "gpt-4o-mini"
 
     gemini_api_key: str = ""
-    gemini_embedding_model: str = "text-embedding-004"
-    gemini_chat_model: str = "gemini-2.5-flash"
+    gemini_embedding_model: str = "gemini-embedding-001"
+    gemini_chat_model: str = "gemini-3.5-flash-lite"
 
     jwt_secret: str = "dev-secret-change-in-production-nexatech-2026"
     jwt_algorithm: str = "HS256"
@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     qdrant_path: str = "./qdrant_data"
     qdrant_collection: str = "nexatech_docs"
-    similarity_threshold: float = 0.35
+    similarity_threshold: float = 0.60
     top_k: int = 4
     chunk_size: int = 600
     chunk_overlap: int = 100
