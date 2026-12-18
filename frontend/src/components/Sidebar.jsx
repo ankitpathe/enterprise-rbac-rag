@@ -1,125 +1,247 @@
 import { useState } from "react";
-import { FileText, LogOut, Plus, RefreshCw, Shield } from "lucide-react";
+import {
+  FileText,
+  LogOut,
+  Plus,
+  RefreshCw,
+  Shield,
+  Lock,
+  Layers,
+} from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import UploadModal from "./UploadModal";
 
 const ROLE_STYLES = {
   employee: {
-    pill: "bg-blue-50 text-blue-700 border-blue-200",
+    pill: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+    docPill: "bg-sky-500/10 text-sky-300 border-sky-500/25",
+    avatar: "from-sky-500 to-blue-600",
     label: "Employee",
+    tier: "Tier 1",
+    bars: 1,
   },
   hr: {
-    pill: "bg-amber-50 text-amber-700 border-amber-200",
+    pill: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+    docPill: "bg-amber-500/10 text-amber-300 border-amber-500/25",
+    avatar: "from-amber-500 to-orange-600",
     label: "HR",
+    tier: "Tier 2",
+    bars: 2,
   },
   admin: {
-    pill: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    pill: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    docPill: "bg-emerald-500/10 text-emerald-300 border-emerald-500/25",
+    avatar: "from-emerald-500 to-teal-600",
     label: "Admin",
+    tier: "Tier 3",
+    bars: 3,
   },
 };
 
+const QUICK_ROLES = [
+  { id: "employee", label: "Employee" },
+  { id: "hr", label: "HR" },
+  { id: "admin", label: "Admin" },
+];
+
+function getInitials(name = "") {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("") || "U";
+}
+
 export default function Sidebar({ documents, docsLoading, onRefreshDocs }) {
-  const { user, logout } = useAuth();
+  const { user, login, logout, loading: authLoading } = useAuth();
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const canUpload = user?.role === "hr" || user?.role === "admin";
   const roleStyle = ROLE_STYLES[user?.role] || ROLE_STYLES.employee;
+  const totalChunks = documents.reduce((acc, d) => acc + (d.chunk_count || 0), 0);
 
   return (
-    <aside className="w-full md:w-80 shrink-0 bg-white border-b md:border-b-0 md:border-r border-slate-200 flex flex-col">
-      <div className="p-5 border-b border-slate-200">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-slate-900 text-white flex items-center justify-center">
-            <Shield className="h-4 w-4" />
+    <aside className="w-full md:w-80 lg:w-[340px] shrink-0 bg-slate-950 text-slate-100 border-b md:border-b-0 md:border-r border-slate-800/80 flex flex-col md:h-screen">
+      {/* Brand Header */}
+      <div className="p-5 border-b border-slate-800/80">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-glow">
+              <Shield className="h-4 w-4" />
+            </div>
+            <div>
+              <h1 className="text-sm font-bold text-white tracking-tight leading-tight">
+                NexaTech Hub
+              </h1>
+              <p className="text-[11px] font-mono text-slate-400">
+                RBAC Knowledge Engine
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-base font-semibold text-slate-900 leading-tight">
-              NexaTech Hub
-            </h1>
-            <p className="text-[11px] text-slate-500">RBAC Knowledge Engine</p>
-          </div>
+          <span
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-mono text-emerald-300"
+            title="JWT + Qdrant RBAC active"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            LIVE
+          </span>
         </div>
 
-        <div className="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-sm font-medium text-slate-900 truncate">
-                {user?.name}
+        {/* Active Identity Card */}
+        <div className="mt-4 p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`h-9 w-9 rounded-xl bg-gradient-to-br ${roleStyle.avatar} text-white text-xs font-bold flex items-center justify-center shrink-0`}
+              >
+                {getInitials(user?.name)}
               </div>
-              <div className="text-xs text-slate-500">{user?.user_id}</div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-white truncate">
+                  {user?.name}
+                </div>
+                <div className="text-[11px] font-mono text-slate-400 truncate">
+                  {user?.user_id}
+                </div>
+              </div>
             </div>
             <span
-              className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${roleStyle.pill}`}
+              className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full border shrink-0 ${roleStyle.pill}`}
             >
               {roleStyle.label}
             </span>
           </div>
 
+          {/* Clearance Meter */}
+          <div className="mt-3 pt-3 border-t border-slate-800/80 flex items-center justify-between">
+            <span className="text-[11px] text-slate-400">
+              Clearance: <span className="text-slate-200 font-medium">{roleStyle.tier}</span>
+            </span>
+            <div className="flex items-center gap-1">
+              {[1, 2, 3].map((step) => (
+                <span
+                  key={step}
+                  className={`h-1.5 w-4 rounded-full ${
+                    step <= roleStyle.bars ? "bg-indigo-400" : "bg-slate-800"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Instant 1-Click Role Switcher */}
+          <div className="mt-3">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+              Quick Switch Persona
+            </div>
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800">
+              {QUICK_ROLES.map((r) => {
+                const active = user?.role === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    disabled={authLoading || active}
+                    onClick={() => login(r.id)}
+                    className={`py-1.5 rounded-lg text-[11px] font-medium transition-all ${
+                      active
+                        ? "bg-slate-800 text-white shadow-sm"
+                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-900"
+                    } disabled:cursor-default`}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={logout}
-            className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
+            className="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-800 bg-slate-950/60 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Switch Role / Logout
+            Sign Out to Portal
           </button>
         </div>
 
-        {canUpload && (
+        {/* Upload CTA */}
+        {canUpload ? (
           <button
             type="button"
             onClick={() => setUploadOpen(true)}
-            className="mt-3 w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition-colors"
+            className="mt-3 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition-colors shadow-glow"
           >
             <Plus className="h-4 w-4" />
-            Upload Document
+            Upload &amp; Index PDF
           </button>
+        ) : (
+          <div className="mt-3 flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/60 border border-slate-800/80 text-[11px] text-slate-400">
+            <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+            <span>PDF ingestion restricted to HR &amp; Admin roles</span>
+          </div>
         )}
       </div>
 
+      {/* Knowledge Base List */}
       <div className="p-5 flex-1 overflow-y-auto">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Accessible Knowledge Base
-          </h2>
+          <div>
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Accessible Knowledge Base
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5 font-mono">
+              {documents.length} {documents.length === 1 ? "doc" : "docs"} •{" "}
+              {totalChunks} vectors
+            </p>
+          </div>
           <button
             type="button"
             onClick={onRefreshDocs}
             title="Refresh documents"
-            className="p-1 rounded hover:bg-slate-100 text-slate-500"
+            className="p-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${docsLoading ? "animate-spin" : ""}`} />
           </button>
         </div>
 
         {documents.length === 0 ? (
-          <p className="text-xs text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-lg p-3">
+          <div className="text-xs text-slate-400 bg-slate-900/60 border border-dashed border-slate-800 rounded-xl p-4 leading-relaxed">
             No indexed documents visible for your role. Run{" "}
-            <code className="font-mono text-slate-700">seed_data.py</code> or upload a PDF.
-          </p>
+            <code className="font-mono text-indigo-300">seed_data.py</code> or
+            upload a PDF as HR/Admin.
+          </div>
         ) : (
-          <ul className="space-y-2">
+          <ul className="space-y-2.5">
             {documents.map((doc) => {
               const docBadge = ROLE_STYLES[doc.access_level] || ROLE_STYLES.employee;
               return (
                 <li
                   key={`${doc.access_level}-${doc.filename}`}
-                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/60"
+                  className="p-3 rounded-xl border border-slate-800/90 bg-slate-900/70 hover:border-slate-700 transition-colors"
                 >
                   <div className="flex items-start gap-2.5">
-                    <FileText className="h-4 w-4 text-slate-500 mt-0.5 shrink-0" />
+                    <div className="p-1.5 rounded-lg bg-slate-800/80 text-indigo-300 shrink-0 mt-0.5">
+                      <FileText className="h-3.5 w-3.5" />
+                    </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-slate-900 truncate" title={doc.filename}>
+                      <div
+                        className="text-xs font-medium text-slate-100 truncate"
+                        title={doc.filename}
+                      >
                         {doc.filename}
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <div className="mt-2 flex items-center justify-between gap-2">
                         <span
-                          className={`px-2 py-0.5 text-[10px] font-semibold uppercase rounded-full border ${docBadge.pill}`}
+                          className={`px-2 py-0.5 text-[10px] font-semibold uppercase rounded-full border ${docBadge.docPill}`}
                         >
                           {doc.access_level}
                         </span>
-                        <span className="text-[11px] text-slate-500">
-                          {doc.page_count}p • {doc.chunk_count} chunks
+                        <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-400">
+                          <Layers className="h-3 w-3 text-slate-500" />
+                          {doc.page_count}p • {doc.chunk_count}c
                         </span>
                       </div>
                     </div>
