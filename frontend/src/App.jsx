@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import axios from "axios";
 import { useAuth } from "./context/AuthContext";
 import { fetchDocuments } from "./services/api";
 import Login from "./components/Login";
@@ -9,22 +10,49 @@ export default function App() {
   const { user, token } = useAuth();
   const [documents, setDocuments] = useState([]);
   const [docsLoading, setDocsLoading] = useState(false);
+  const docsAbortRef = useRef(null);
 
   const loadDocuments = useCallback(async () => {
-    if (!token) return;
+    if (!token) {
+      setDocuments([]);
+      return;
+    }
+    if (docsAbortRef.current) {
+      docsAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    docsAbortRef.current = controller;
     setDocsLoading(true);
     try {
-      const docs = await fetchDocuments();
-      setDocuments(docs);
-    } catch {
+      const docs = await fetchDocuments(controller.signal);
+      if (!controller.signal.aborted) {
+        setDocuments(docs);
+      }
+    } catch (err) {
+      if (
+        axios.isCancel(err) ||
+        err.name === "CanceledError" ||
+        err.code === "ERR_CANCELED" ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
       setDocuments([]);
     } finally {
-      setDocsLoading(false);
+      if (docsAbortRef.current === controller) {
+        docsAbortRef.current = null;
+        setDocsLoading(false);
+      }
     }
   }, [token]);
 
   useEffect(() => {
     loadDocuments();
+    return () => {
+      if (docsAbortRef.current) {
+        docsAbortRef.current.abort();
+      }
+    };
   }, [loadDocuments, user?.role]);
 
   if (!user || !token) {

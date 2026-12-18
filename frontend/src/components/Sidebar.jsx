@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   FileText,
   LogOut,
@@ -63,6 +63,12 @@ export default function Sidebar({ documents, docsLoading, onRefreshDocs }) {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+
+  useEffect(() => {
+    setUploadOpen(false);
+    setDeleteTarget(null);
+    setDeleteError("");
+  }, [user?.role]);
 
   const canUpload = user?.role === "hr" || user?.role === "admin";
   const canDeleteDoc = (docLevel) =>
@@ -297,6 +303,7 @@ export default function Sidebar({ documents, docsLoading, onRefreshDocs }) {
 
       {uploadOpen && (
         <UploadModal
+          key={user.role}
           userRole={user.role}
           onClose={() => setUploadOpen(false)}
           onUploaded={() => {

@@ -20,8 +20,8 @@ export async function loginWithRole(role) {
   return data;
 }
 
-export async function fetchDocuments() {
-  const { data } = await api.get("/api/documents");
+export async function fetchDocuments(signal) {
+  const { data } = await api.get("/api/documents", { signal });
   return data;
 }
 
@@ -36,8 +36,8 @@ export async function uploadDocument(file, accessLevel) {
   return data;
 }
 
-export async function queryKnowledgeBase(query) {
-  const { data } = await api.post("/api/chat/query", { query });
+export async function queryKnowledgeBase(query, signal) {
+  const { data } = await api.post("/api/chat/query", { query }, { signal });
   return data;
 }
 

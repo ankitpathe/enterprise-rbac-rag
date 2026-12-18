@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import axios from "axios";
 import ReactMarkdown from "react-markdown";
 import {
   Send,
@@ -20,6 +21,19 @@ const ROLE_FILTERS = {
   employee: '["employee"]',
   hr: '["employee", "hr"]',
   admin: '["employee", "hr", "admin"]',
+};
+
+const GUARDRAIL_TIPS = {
+  employee:
+    "Demo tip: Switch persona to HR or Admin to test elevated document access.",
+  hr: "Demo tip: Switch persona to Admin to test elevated document access.",
+  admin: "No matching information exists in the indexed knowledge base.",
+};
+
+const INITIAL_MESSAGES_BY_ROLE = {
+  employee: [],
+  hr: [],
+  admin: [],
 };
 
 const SUGGESTED_QUESTIONS = [
@@ -51,15 +65,41 @@ const SUGGESTED_QUESTIONS = [
 ];
 
 export default function ChatWindow({ user }) {
-  const [messages, setMessages] = useState([]);
+  const [messagesByRole, setMessagesByRole] = useState(INITIAL_MESSAGES_BY_ROLE);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
   const bottomRef = useRef(null);
+  const abortControllerRef = useRef(null);
+
+  const activeRole = user?.role || "employee";
+  const messages = messagesByRole[activeRole] || [];
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  useEffect(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setLoading(false);
+  }, [user?.role]);
+
+  useEffect(() => {
+    if (!user) {
+      setMessagesByRole(INITIAL_MESSAGES_BY_ROLE);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, []);
 
   const handleCopy = async (id, text) => {
     try {
@@ -75,46 +115,74 @@ export default function ChatWindow({ user }) {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
 
+    const requestRole = user?.role || "employee";
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     const userMsg = {
       id: Date.now(),
       sender: "user",
       text: trimmed,
-      role: user?.role,
+      role: requestRole,
     };
-    setMessages((prev) => [...prev, userMsg]);
+    setMessagesByRole((prev) => ({
+      ...prev,
+      [requestRole]: [...(prev[requestRole] || []), userMsg],
+    }));
     setInput("");
     setLoading(true);
     const startedAt = performance.now();
 
     try {
-      const res = await queryKnowledgeBase(trimmed);
+      const res = await queryKnowledgeBase(trimmed, controller.signal);
+      if (controller.signal.aborted) return;
       const latencyMs = Math.round(performance.now() - startedAt);
-      setMessages((prev) => [
+      setMessagesByRole((prev) => ({
         ...prev,
-        {
-          id: Date.now() + 1,
-          sender: "assistant",
-          text: res.answer,
-          citations: res.citations || [],
-          accessDenied: Boolean(res.access_denied),
-          latencyMs,
-        },
-      ]);
+        [requestRole]: [
+          ...(prev[requestRole] || []),
+          {
+            id: Date.now() + 1,
+            sender: "assistant",
+            text: res.answer,
+            citations: res.citations || [],
+            accessDenied: Boolean(res.access_denied),
+            latencyMs,
+          },
+        ],
+      }));
     } catch (err) {
-      setMessages((prev) => [
+      if (
+        axios.isCancel(err) ||
+        err.name === "CanceledError" ||
+        err.code === "ERR_CANCELED" ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      setMessagesByRole((prev) => ({
         ...prev,
-        {
-          id: Date.now() + 1,
-          sender: "assistant",
-          text:
-            err.response?.data?.detail ||
-            "Request failed. Check that the FastAPI server and API key are configured.",
-          citations: [],
-          accessDenied: true,
-        },
-      ]);
+        [requestRole]: [
+          ...(prev[requestRole] || []),
+          {
+            id: Date.now() + 1,
+            sender: "assistant",
+            text:
+              err.response?.data?.detail ||
+              "Request failed. Check that the FastAPI server and API key are configured.",
+            citations: [],
+            accessDenied: true,
+          },
+        ],
+      }));
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
@@ -152,11 +220,16 @@ export default function ChatWindow({ user }) {
             {messages.length > 0 && (
               <button
                 type="button"
-                onClick={() => setMessages([])}
+                onClick={() =>
+                  setMessagesByRole((prev) => ({
+                    ...prev,
+                    [activeRole]: [],
+                  }))
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Clear
+                Clear Chat
               </button>
             )}
           </div>
@@ -255,8 +328,7 @@ export default function ChatWindow({ user }) {
                             {msg.text}
                           </p>
                           <p className="mt-2 text-[11px] text-amber-800/80">
-                            Tip: Switch persona in the sidebar to HR or Admin to
-                            verify elevated document clearance.
+                            {GUARDRAIL_TIPS[activeRole] || GUARDRAIL_TIPS.employee}
                           </p>
                         </div>
                       </div>
